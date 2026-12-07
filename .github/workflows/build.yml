@@ -30,24 +30,28 @@ jobs:
           if [ -z "$ZIP" ]; then echo "ZIP tidak ditemukan!"; exit 1; fi
           echo "Menggunakan ZIP: $ZIP"
           
-          # Simpan nama ZIP asli (tanpa .zip) sebagai cadangan nama aplikasi
           FALLBACK_NAME=$(basename "$ZIP" .zip | tr -d ' ')
           
           mkdir -p ./temp_project
           unzip -q "$ZIP" -d ./temp_project
           
-          find ./temp_project -maxdepth 3 -name "*.zip" -exec unzip -q -o {} -d ./temp_project \;
+          # Ekstrak nested ZIP jika ada
+          find ./temp_project -maxdepth 3 -name "*.zip" -type f -exec unzip -q -o {} -d ./temp_project \;
           
-          SETTINGS=$(find ./temp_project -name "settings.gradle*" | head -n 1)
-          if [ -z "$SETTINGS" ]; then echo "settings.gradle tidak ditemukan!"; exit 1; fi
+          # Cari settings.gradle atau settings.gradle.kts
+          SETTINGS=$(find ./temp_project -name "settings.gradle*" -type f | sort | head -n 1)
+          if [ -z "$SETTINGS" ]; then 
+            echo "ERROR: settings.gradle atau settings.gradle.kts tidak ditemukan!"
+            echo "Pastikan ZIP yang di-upload adalah FULL PROJECT Android, bukan hanya file patch."
+            exit 1
+          fi
           PROJ_DIR=$(dirname "$SETTINGS")
           
-          # Deteksi Nama Aplikasi dari settings.gradle / fallback ke nama ZIP
+          # Deteksi Nama Aplikasi
           APP_NAME=$(grep -rhoE 'rootProject.name *= *["'\''][^"'\'']+["'\'']' "$PROJ_DIR/settings.gradle"* 2>/dev/null | head -n 1 | sed -E 's/.*["'\'']([^"'\'']+)["'\''].*/\1/')
           if [ -z "$APP_NAME" ]; then
             APP_NAME="$FALLBACK_NAME"
           fi
-          # Bersihkan spasi dari nama aplikasi agar aman jadi nama file
           APP_NAME=$(echo "$APP_NAME" | tr -d ' ')
 
           echo "PROJ_DIR=$PROJ_DIR" >> $GITHUB_ENV
@@ -83,21 +87,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASS: ${{ secrets.KEY_PASS }}
         run: |
-          # 1. Ambil Version Name dari build.gradle
           VN=$(grep -rhoE 'versionName *= *"[^"]+"' --include=build.gradle.kts --include=build.gradle . | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VN=${VN:-1.0} # Default 1.0 jika tidak ketemu
+          VN=${VN:-1.0}
           RUN_NUM=${{ github.run_number }}
           APP_NAME="${{ env.APP_NAME }}"
           
           echo "Memproses Aplikasi: $APP_NAME Versi $VN"
           
-          # 2. Cari dan Rename APK Debug
           DEBUG_APK=$(find . -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
           if [ -n "$DEBUG_APK" ]; then 
             cp "$DEBUG_APK" "$GITHUB_WORKSPACE/${APP_NAME}-v${VN}-debug-${RUN_NUM}.apk"
           fi
 
-          # 3. Cari, Auto-Sign (jika unsigned), dan Rename APK Release
           RELEASE_APK=$(find . -path "*/build/outputs/apk/release/*.apk" | head -n 1)
           if [ -n "$RELEASE_APK" ]; then
             OUT_RELEASE="$GITHUB_WORKSPACE/${APP_NAME}-v${VN}-release-${RUN_NUM}.apk"
@@ -165,10 +166,8 @@ jobs:
             fi
           fi
 
-          # 4. Simpan Tag Rilis
           echo "APP_VER=v${VN}-${RUN_NUM}" >> $GITHUB_OUTPUT
 
-          # 5. Validasi
           if [ ! -f "$GITHUB_WORKSPACE/${APP_NAME}-v${VN}-debug-${RUN_NUM}.apk" ] && [ ! -f "$GITHUB_WORKSPACE/${APP_NAME}-v${VN}-release-${RUN_NUM}.apk" ]; then 
             echo "Kedua APK gagal dibuat!"; exit 1; 
           fi
